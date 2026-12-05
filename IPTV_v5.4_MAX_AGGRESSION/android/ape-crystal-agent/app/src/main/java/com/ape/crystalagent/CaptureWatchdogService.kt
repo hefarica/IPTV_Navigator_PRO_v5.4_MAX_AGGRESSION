@@ -50,6 +50,7 @@ class CaptureWatchdogService : Service() {
                     AgentService.ensureRunning(this@CaptureWatchdogService, "watchdog")
                 }
                 val pkg = foregroundPackage()
+                ApeZapOsd.onForeground(pkg)
                 Log.i(TAG, "poll pkg='$pkg'")
                 if (pkg != lastPackage) {
                     lastPackage = pkg

@@ -73,6 +73,13 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.call(route,b,'application/json')[0],200);self.assertEqual(self.call(route,b,'application/json')[0],409);self.assertEqual(self.call('telemetry/'+W,b,'application/json')[0],404)
         state=json.loads(self.call('runtime/'+R+'/'+s['session_id'])[1]);self.assertEqual(state['profile_id'],'P0');self.assertTrue(state['advisory_only']);self.assertFalse(state['native_ott_integration'])
         self.assertEqual(self.call(route,b,'text/plain')[0],415)
+    def test_osd_health_is_minimal(self):
+        code, body, headers = self.call('osd-health')
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body), {'schema':'ape.ott.osd.health/1','ready':True,'playback_verified':False})
+        self.assertIn('no-store', headers['Cache-Control'])
+        self.assertEqual(self.call('osd-health', b'{}', 'application/json')[0], 404)
+        self.assertEqual(self.call('osd-health?x=1')[0], 404)
     def test_disk_guard(self):
         self.stop();self.env['APE_MIN_FREE_BYTES']=str(10**18);self.start();self.assertEqual(self.call('backup/'+W,b'synthetic')[0],507);self.assertEqual(self.call('restore/'+R)[0],404)
 

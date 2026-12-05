@@ -3,6 +3,7 @@ package dev.venice.ottshim
 import android.content.ComponentName
 import android.content.Intent
 import android.media.session.MediaController
+import android.media.MediaMetadata
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Handler
@@ -33,6 +34,16 @@ class SessionTap : NotificationListenerService() {
         ensurePolling()
     }
 
+    override fun onListenerDisconnected() {
+        handler.removeCallbacksAndMessages(null)
+        polling = false
+        controller?.unregisterCallback(callback)
+        controller = null
+        nullStreak = 0
+        OttMediaEvidence.publish(null, null)
+        super.onListenerDisconnected()
+    }
+
     private fun ensurePolling() {
         if (polling) return
         polling = true
@@ -51,6 +62,7 @@ class SessionTap : NotificationListenerService() {
                     controller = null
                     nullStreak = 0
                     ProxyService.policy.qoe.onSessionLost()
+                    OttMediaEvidence.publish(null, null)
                     android.util.Log.i("ottshim", "session released after 6 nulls")
                 }
             } else {
@@ -61,6 +73,16 @@ class SessionTap : NotificationListenerService() {
                     state.position,
                     state.bufferedPosition
                 )
+                // A media ID is stronger evidence than a buffer reset or EPG title.
+                // Blank metadata during buffering never creates a false zap.
+                if (state.state == PlaybackState.STATE_STOPPED || state.state == PlaybackState.STATE_NONE) {
+                    OttMediaEvidence.publish(null, null)
+                } else if (state.state == PlaybackState.STATE_PLAYING || state.state == PlaybackState.STATE_BUFFERING) {
+                    current.metadata?.getString(MediaMetadata.METADATA_KEY_MEDIA_ID)
+                        ?.takeIf { it.isNotBlank() }?.let { id ->
+                            OttMediaEvidence.publish(id, current.metadata?.description?.title?.toString())
+                        }
+                }
                 val reset = lastPosition >= 0L && state.position + 1_500L < lastPosition
                 val rebufferStart = lastState == PlaybackState.STATE_PLAYING &&
                     state.state == PlaybackState.STATE_BUFFERING

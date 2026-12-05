@@ -16,6 +16,7 @@ class AraAccessibilityService : AccessibilityService() {
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg.isEmpty()) return
         Log.i(TAG, "window pkg=$pkg")
+        ApeZapOsd.onForeground(pkg)
         CaptureWatchdogService.onForeground(this, pkg)
     }
 

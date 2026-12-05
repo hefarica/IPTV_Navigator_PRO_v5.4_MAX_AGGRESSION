@@ -176,6 +176,7 @@ class ApePlayer(private val ctx: Context) {
 
     fun playChannel(player: ExoPlayer, url: String, ua: String = DEFAULT_UA,
                     headers: Map<String, String> = emptyMap()) {
+        ApeZapOsd.localOpen(ctx)
         currentUrl = url
         currentUa = ua
         currentHeaders = headers
@@ -506,6 +507,7 @@ class ApePlayer(private val ctx: Context) {
     }
 
     fun release() {
+        ApeZapOsd.localClose()
         if (current === this) {
             current = null
             stopBeat()                       // NF-01: el latido global sólo muere sin player activo

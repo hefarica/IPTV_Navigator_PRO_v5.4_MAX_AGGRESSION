@@ -182,120 +182,17 @@ class AgentService : Service() {
                 Log.w(TAG, "shim auto-arranque fallo (ARA sigue): ${t.message}")
             }
             Log.i(TAG, "FULL SYSTEM START dev=${cfg.deviceId} vps=${cfg.vpsBase} token=${if (cfg.hasToken()) "set" else "MISSING"} syncKey=${if (cfg.hasSyncKey()) "set" else "MISSING"} sync=${if (cfg.syncEnabled) "on" else "off"}")
-
-            // ═══════════════════════════════════════════════════════════════════
-            // [2026-11-14] OTT NAVIGATOR ES LA SEÑAL DE ARRANQUE DEL SISTEMA
-            //
-            // PEDIDO DEL OPERADOR, textual:
-            //   "haz que cuando se ingrese al OTT NAVIGATOR todo el sistema arranque
-            //    solo con todo activo entregando la maxima calidad de imagen con un
-            //    pequeno logo en el overlay de OTT NAVIGATOR que existe"
-            //
-            // COMO SE DETECTA OTT SIN ROOT NI ACCESIBILIDAD:
-            //   SessionTap (dev.venice.ottshim.SessionTap) ya es el
-            //   NotificationListenerService de este APK y su TARGET es
-            //   studio.scillarium.ottnavigator. Con su ComponentName se puede pedir
-            //   MediaSessionManager.getActiveSessions y leer el PlaybackState real del
-            //   reproductor. No se adivina por primer plano ni por package: se mira si
-            //   OTT esta REPRODUCIENDO (STATE_PLAYING), que es la senal correcta.
-            //
-            // QUE SE HACE CUANDO OTT REPRODUCE:
-            //   1) si el shim no corre, se relanza (esto es el "todo activo");
-            //   2) se muestra el badge de upscaling sobre OTT (entrada -> salida);
-            //   3) los settings de maxima calidad ya los aplica SettingsApplier desde
-            //      el SSE del VPS + la base local; no se reaplican aqui para no pisar
-            //      contadores ni provocar rechazos en bucle.
-            // Cuando OTT deja de reproducir, el badge se retira.
-            //
-            // FAIL-OPEN: cualquier fallo (permiso de sesion revocado, badge sin
-            // SYSTEM_ALERT_WINDOW, media session vacia) se registra y NO tumba nada.
-            // El hilo es IO, con sleep de 5 s: no compite con la reproduccion.
-            // ═══════════════════════════════════════════════════════════════════
+            // New OSD: local media evidence only. Keep the existing shim recovery
+            // independent; never poll an upstream stream just to paint a badge.
+            ApeZapOsd.start(this, cfg.vpsBase)
             scope.launch(Dispatchers.IO) {
-                val ottPkg = "studio.scillarium.ottnavigator"
-                var badgeShown = false
-                // Cuando se re-verifico por ultima vez que OTT sigue reproduciendo.
-                // El badge se montaba y ya no se volvia a comprobar nunca: se quedo
-                // 16 minutos en pantalla sobre YouTube TV (medido 2026-11-14).
-                var lastBadgeReverifyAt = 0L
-                // [FIX 2026-11-14] OTT NO PUBLICA MediaSession.
-                //
-                // Medido en el zapeo real: OTT estaba en PlayerActivity reproduciendo
-                // ("Buffering: 0%" -> luego video) y `dumpsys media_session` NO mostraba
-                // ninguna sesion suya. Solo aparecia en "Audio playback (lastly played)".
-                // Con la deteccion por MediaSession el ticker NUNCA disparaba.
-                //
-                // La senal que SI existe esta en AudioManager:
-                //   AudioPlaybackConfiguration piid:12895 type:AudioTrack
-                //     u/pid:10086/11747 state:started usage=USAGE_MEDIA sessionId:12537
-                //   -> uid 10086 = studio.scillarium.ottnavigator, audio started.
-                //
-                // Se usa getActivePlaybackConfigurations() (API 26+) para atribuir el
-                // audio a OTT por uid. En API < 29 no hay getClientUid(): se cae a
-                // isMusicActive(), que es global (menos preciso pero honesto).
-                val ottUid: Int = try {
-                    packageManager.getApplicationInfo(ottPkg, 0).uid
-                } catch (_: Throwable) {
-                    -1
-                }
                 val am = getSystemService(AudioManager::class.java)
-                while (true) {
+                while (isActive) {
+                    delay(5_000L)
                     try {
-                        Thread.sleep(5_000)
-                        // 1) canal que OTT tiene en la MediaMetadata (si la expone)
-                        var titulo: String? = null
-                        try {
-                            val msm = getSystemService(MediaSessionManager::class.java)
-                            val comp = ComponentName(
-                                this@AgentService,
-                                dev.venice.ottshim.SessionTap::class.java
-                            )
-                            val ses = msm?.getActiveSessions(comp)
-                                ?.firstOrNull { it.packageName == ottPkg }
-                            titulo = ses?.metadata?.description?.title
-                                ?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-                        } catch (_: Throwable) {
-                            // Sin permiso de sesiones: se sigue con el audio.
-                        }
-
-                        // 2) reproduccion REAL por audio
-                        //
-                        // Se usa AudioManager.isMusicActive(): API 8+, sin permisos y
-                        // sin los problemas de resolucion que dio
-                        // AudioPlaybackConfiguration en este compileSdk (sus getters
-                        // getPlayerState/getClientUid no resuelven al compilar).
-                        //
-                        // HONESTO sobre el alcance: isMusicActive() es GLOBAL, no por
-                        // app. Si el operador estuviera reproduciendo musica en otra
-                        // aplicacion, el badge tambien saldria. Para el uso real (la TV
-                        // con OTT) eso no ocurre, y es preferible un disparo de mas que
-                        // el badge que NUNCA sale, que es lo que pasaba con MediaSession.
-                        val playing = am?.isMusicActive == true
-
-                        if (playing) {
-                            // [FIX 2026-11-14] REFRESCAR EL ESTADO DEL SHIM ANTES DE MIRARLO.
-                            //
-                            // `ShimBridge.running` solo se actualizaba dentro de
-                            // ShimBridge.refresh(), y refresh() se llamaba UNICAMENTE desde
-                            // MainActivity (el panel, al abrirse). En segundo plano -que es
-                            // como funciona el sistema el 99% del tiempo- nadie refrescaba,
-                            // asi que `running` se quedaba en false PARA SIEMPRE.
-                            //
-                            // MEDIDO en el device:
-                            //   "OTT reproduciendo y shim caido -> relanzo"  x6, cada 5 s
-                            //   mientras el shim estaba perfectamente sano:
-                            //   {"ok":true,"proxy_up":true,"port":44055,"uptime_ms":832469}
-                            // Es decir: el agente relanzaba un proxy que ya estaba corriendo,
-                            // en bucle, cada 5 segundos. CPU y bateria gratis, y un
-                            // startForegroundService repetido que puede acabar en crash del
-                            // servicio (es justo el tipo de caida "inadvertida" que el
-                            // operador denuncia).
-                            //
-                            // refresh() hace un GET a 127.0.0.1 con timeouts de 700/900 ms y
-                            // este ticker corre en Dispatchers.IO, asi que no bloquea nada.
+                        if (am?.isMusicActive == true) {
                             runCatching { ShimBridge.refresh() }
                             if (!ShimBridge.running) {
-                                Log.w(TAG, "OTT reproduciendo y shim realmente caido -> relanzo")
                                 ShimBridge.start(
                                     this@AgentService,
                                     "https://iptv-ape.duckdns.org/jit/playlist-calidad.m3u8",
@@ -303,136 +200,9 @@ class AgentService : Service() {
                                     0
                                 )
                             }
-                            // [FIX 2026-11-14] RE-VERIFICAR EL BADGE YA MONTADO.
-                            //
-                            // El chequeo de age_s solo ocurria dentro de `if (!badgeShown)`:
-                            // se comprobaba al MONTAR y nunca mas. Si el badge se monto con
-                            // un age_s valido y luego OTT se cerro mientras seguia habiendo
-                            // audio (YouTube TV), el overlay se quedaba pegado indefinidamente.
-                            //
-                            // MEDIDO en el device: Window{7800ed3 u0 UpscaleBadge} con
-                            // mSession=...17186 y age_s del endpoint = 999 s (16 min). El badge
-                            // llevaba 16 minutos en pantalla sobre YouTube TV sin que OTT
-                            // estuviera reproduciendo.
-                            //
-                            // Se revisa cada 30 s (no en cada tick de 5 s) para no castigar el
-                            // endpoint. Si el ultimo /pulse/ externo ya no es reciente, se retira.
-                            if (badgeShown) {
-                                val ahora2 = System.currentTimeMillis()
-                                if (ahora2 - lastBadgeReverifyAt >= 30_000L) {
-                                    lastBadgeReverifyAt = ahora2
-                                    val edad = try {
-                                        val u2 = java.net.URL(
-                                            cfg.vpsBase.trimEnd('/') +
-                                                "/prisma/api/ape-last-channel.php"
-                                        )
-                                        org.json.JSONObject(u2.readText(Charsets.UTF_8))
-                                            .optInt("age_s", -1)
-                                    } catch (_: Throwable) { -1 }
-                                    if (edad !in 0..120) {
-                                        Log.i(TAG, "badge retirado: OTT ya no reproduce (age_s=$edad)")
-                                        runCatching { BadgeOverlay.hide(this@AgentService) }
-                                        badgeShown = false
-                                    }
-                                }
-                            }
-                            if (!badgeShown) {
-                                // [2026-11-14] PRIMERO se pregunta al VPS si OTT sigue ahi.
-                                //
-                                // `isMusicActive()` es GLOBAL: si el operador pone YouTube TV
-                                // con audio, el ticker cree que OTT reproduce. MEDIDO en vivo:
-                                //     foco = youtube.tv · audio = 1 · badge = 3
-                                //     log  = "canal=|UK| TNT SPORTS ULTIMATE 4K entrada=3840x2160"
-                                // Es decir: el badge salia sobre YouTube TV con los datos de un
-                                // canal OTT que se habia visto 20 minutos antes.
-                                //
-                                // El endpoint devuelve age_s = segundos desde el ultimo
-                                // GET /pulse/. Si ese manifiesto tiene mas de 120 s, no hay OTT
-                                // reproduciendo delante y NO se monta el overlay. Es la unica
-                                // senal de "OTT esta aqui" que se puede medir sin root y sin
-                                // tocar otras apps (la LEY #1 prohibe abrir nada para averiguarlo).
-                                var nombre = titulo
-                                var entradaVps: String? = null
-                                var ageS = -1
-                                try {
-                                    val url = java.net.URL(
-                                        cfg.vpsBase.trimEnd('/') +
-                                            "/prisma/api/ape-last-channel.php"
-                                    )
-                                    val jo = org.json.JSONObject(url.readText(Charsets.UTF_8))
-                                    ageS = jo.optInt("age_s", -1)
-                                    jo.optString("resolution", "")
-                                        .trim()
-                                        .takeIf { it.matches(Regex("^\\d{3,4}x\\d{3,4}$")) }
-                                        ?.let { entradaVps = it }
-                                    jo.optString("name", "")
-                                        .trim()
-                                        .takeIf { it.isNotEmpty() }
-                                        ?.let { nombre = it }
-                                } catch (t: Throwable) {
-                                    Log.w(TAG, "consulta canal: ${t.message}")
-                                }
-
-                                // ageS < 0 => el VPS no pudo leer el log: no se puede afirmar
-                                // que OTT este reproduciendo. Se es conservador y NO se monta
-                                // (antes de este cambio salia el badge con datos rancios).
-                                val ottReciente = ageS in 0..120
-                                if (!ottReciente) {
-                                    Log.i(TAG, "audio activo pero OTT no reciente (age_s=$ageS) -> sin badge")
-                                } else {
-                                badgeShown = true
-                                try {
-                                    if (entradaVps != null) {
-                                        AraStatus.sourceResolution = entradaVps!!
-                                        AraStatus.sourceResolutionAt = System.currentTimeMillis()
-                                    }
-                                    // [FIX 2026-11-14 t68] SIN Activity en el camino de la
-                                    // reproduccion.
-                                    //
-                                    // Antes: startActivity(UpscaleBadgeActivity). MEDIDO en el
-                                    // device: tras ese startActivity el foco no se quedaba en el
-                                    // badge sino en com.ape.crystalagent/.MainActivity (la raiz
-                                    // de la tarea del ARA) y OTT se pausaba en "Buffering: 0%".
-                                    // Es exactamente lo que el operador describio: "me salta y
-                                    // me lleva al menu del ARA".
-                                    //
-                                    // Ahora: BadgeOverlay monta el TextView con
-                                    // WindowManager.addView(TYPE_APPLICATION_OVERLAY) desde este
-                                    // mismo proceso. Sin Activity no hay tarea ni robo de foco.
-                                    // Fail-honest: si addView falla (sin SYSTEM_ALERT_WINDOW),
-                                    // BadgeOverlay lo registra y el agente sigue.
-                                    // [2026-11-14] ENTRADA al badge.
-                                    //
-                                    // Antes se pasaba `null` y el badge decia SIEMPRE
-                                    // "entrada: N/D". La resolucion de entrada la declara el
-                                    // VPS (resolution_hint del SSE / source.resolution del
-                                    // /sync) y se guarda en AraStatus.sourceResolution.
-                                    //
-                                    // Se descarta si es vieja (>10 min): un canal zapeado hace
-                                    // media hora no describe lo que se ve ahora, y decir una
-                                    // entrada caducada seria inventar. En ese caso el badge
-                                    // vuelve a "N/D", que es la verdad.
-                                    val ahora = System.currentTimeMillis()
-                                    val entrada = AraStatus.sourceResolution
-                                        .takeIf { it.isNotBlank() && ahora - AraStatus.sourceResolutionAt < 600_000L }
-                                    BadgeOverlay.show(this@AgentService, entrada, nombre)
-                                    Log.i(TAG, "badge de upscaling sobre OTT canal=${nombre ?: "sin titulo"} entrada=${entrada ?: "N/D"} (overlay sin Activity)")
-                                } catch (t: Throwable) {
-                                    Log.w(TAG, "badge OTT: ${t.message}")
-                                }
-                                }   // cierra el else de ottReciente
-                            }
-                        } else if (badgeShown) {
-                            badgeShown = false
-                            try {
-                                // [FIX 2026-11-14 t68] retirada sin Activity (mismo motivo).
-                                BadgeOverlay.hide(this@AgentService)
-                                Log.i(TAG, "OTT parado -> badge retirado (overlay sin Activity)")
-                            } catch (_: Throwable) {
-                            }
                         }
                     } catch (t: Throwable) {
-                        Log.w(TAG, "ticker OTT: ${t.message}")
+                        Log.w(TAG, "shim watchdog: " + t.javaClass.simpleName)
                     }
                 }
             }
@@ -468,6 +238,7 @@ class AgentService : Service() {
         if (::ultra.isInitialized) runCatching { ultra.stop() }
         if (::syncLoop.isInitialized) runCatching { syncLoop.stop() }
         if (::cfg.isInitialized && cfg.useWg && ::wg.isInitialized) runCatching { wg.down() }
+        ApeZapOsd.stop()
         AraStatus.serviceRunning = false
         scope.cancel()
         super.onDestroy()

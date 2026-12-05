@@ -126,6 +126,10 @@ class Handler(BaseHTTPRequestHandler):
             # A committed but unpublished version remains recoverable; never delete it automatically.
         self.reply(200,b'OK')
     def do_GET(self):
+        # Public, minimal readiness only: no account, backup, profile or session data.
+        # It proves an HTTPS request reached APE, not that OTT uses APE playback.
+        if self.path == '/ape/ott/osd-health':
+            return self.json(200,{'schema':'ape.ott.osd.health/1','ready':True,'playback_verified':False})
         p=self.parts()
         if len(p) not in (2,3) or not self.auth(p,R):return self.reply(404,b'Not found')
         try:
