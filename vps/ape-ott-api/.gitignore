@@ -1,0 +1,6 @@
+APE-Fusion-Premium-OTT-API.json
+*.nav
+*.env
+*.bak
+__pycache__/
+private/

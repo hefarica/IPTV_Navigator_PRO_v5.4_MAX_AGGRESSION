@@ -1,0 +1,195 @@
+{
+  "schema": "ape.ott.integration/1",
+  "revision": "2.0.0",
+  "created_date": "2026-12-05",
+  "state": "PACKAGE_READY_NOT_DEPLOYED",
+  "transport": {
+    "prefix": "/ape/ott",
+    "backup": {
+      "method": "POST",
+      "path": "/ape/ott/backup/{write_token}",
+      "request_content_type": "text/plain; charset=utf-8",
+      "success_status": 200,
+      "body": "native_backup_opaque_bytes"
+    },
+    "restore": {
+      "method": "GET",
+      "path": "/ape/ott/restore/{read_token}",
+      "success_status": 200,
+      "response_content_type": "text/plain; charset=utf-8",
+      "body": "original_native_backup_bytes"
+    },
+    "restore_version": {
+      "method": "GET",
+      "path": "/ape/ott/restore/{read_token}/{version_id}"
+    },
+    "master_json": {
+      "method": "GET",
+      "path": "/ape/ott/config/{read_token}",
+      "consumer": "APE only; NOT OTT backup restore"
+    },
+    "status": {
+      "method": "GET",
+      "path": "/ape/ott/status/{read_token}",
+      "consumer": "APE administration"
+    },
+    "profiles": {
+      "method": "GET",
+      "path": "/ape/ott/profiles/{read_token}",
+      "consumer": "APE administration"
+    },
+    "documentation": "Official OTT Navigator FAQ, Backups on your own server",
+    "telemetry": {
+      "method": "POST",
+      "path": "/ape/ott/telemetry/{agent_token}",
+      "consumer": "authorized APE adapter only"
+    },
+    "runtime": {
+      "method": "GET",
+      "path": "/ape/ott/runtime/{read_token}/{session_id}",
+      "consumer": "APE monitoring only"
+    }
+  },
+  "desired_provider_http": {
+    "scope": "existing authorized Xtream provider; proposal only",
+    "http_user_agent_api": {
+      "mode": "preserve_native_default",
+      "value": null
+    },
+    "http_user_agent_content": {
+      "mode": "preserve_native_default",
+      "value": null
+    },
+    "http_referer": {
+      "mode": "preserve_existing_or_empty_unless_required",
+      "value": null
+    },
+    "custom_http_attributes": {
+      "mode": "optional_candidate_after_native_mapping_and_test",
+      "values": {
+        "Accept": "*/*",
+        "Accept-Encoding": "identity"
+      }
+    },
+    "max_connections": {
+      "mode": "preserve_authorized_limit",
+      "reference_value": 1
+    },
+    "native_mapping": {
+      "status": "NEEDS_NATIVE_BACKUP_AND_CONTROLLED_DIFF",
+      "paths": {
+        "http_user_agent_api": null,
+        "http_user_agent_content": null,
+        "http_referer": null,
+        "custom_http_attributes": null
+      },
+      "automatic_mutation_enabled": false,
+      "on_unknown_format": "preserve_exact_bytes",
+      "apply_only_to_explicitly_selected_provider": true
+    },
+    "forward_ape_internal_headers_to_provider": false
+  },
+  "runtime_contract": {
+    "backup_only_not_live_streaming": true,
+    "apply_profiles_automatically_in_ott": false,
+    "profile_selection": "preserve_operator_selection; no active profile inferred",
+    "cadence_preference_fps": [
+      120,
+      60,
+      30
+    ],
+    "first_frame_native": true,
+    "spatial_processing_requires_compatible_engine": true,
+    "never_infer_measured_quality_from_profile_metadata": true,
+    "server_transcoding_enabled": false,
+    "zapping_runtime_verified": false,
+    "live_advice_available_to_ape_adapter": true
+  },
+  "storage": {
+    "private_directory": "/var/lib/ape-ott-api",
+    "immutable_versions": true,
+    "latest_pointer": "latest",
+    "metadata_per_version": "metadata.json",
+    "native_payload_per_version": "backup.nav",
+    "max_backup_bytes": 16777216,
+    "max_versions": 20,
+    "min_free_bytes": 1073741824,
+    "when_limit_reached": "reject_new_backup_with_507; no automatic deletion",
+    "credentials": "do not extract, log or expose in status; enable backup password in OTT"
+  },
+  "extraction_contract": {
+    "schema": "ape.ott.backup.record/1",
+    "fields": {
+      "version_id": "server-generated identifier",
+      "received_at_utc": "UTC ISO-8601",
+      "size_bytes": "exact size",
+      "sha256": "SHA-256 of opaque native bytes",
+      "payload_format": "opaque_native_backup; not proof of valid OTT backup",
+      "content_type": "normalized request media type",
+      "utf8_valid": "boolean",
+      "native_schema_verified": "false until controlled validation"
+    },
+    "not_collected": [
+      "provider passwords",
+      "provider usernames",
+      "channel URLs",
+      "viewing history",
+      "device identifiers"
+    ],
+    "native_restore_available_only_after_capture": true,
+    "telemetry": "Separate authenticated endpoint for opt-in measurements; no native OTT telemetry",
+    "backup_not_used_for_telemetry": true
+  },
+  "deployment": {
+    "bind": "127.0.0.1",
+    "port": 8765,
+    "tls": "existing HTTPS reverse proxy",
+    "state": "NOT_INSTALLED",
+    "server_disk_preflight_required": true,
+    "native_restore_test_required": true
+  },
+  "live_governor": {
+    "schema": "ape.ott.governor/1",
+    "mode": "advisory_only",
+    "ttl_s": 90,
+    "max_sessions": 64,
+    "fast_alpha": 0.45,
+    "slow_alpha": 0.15,
+    "jitter_alpha": 0.25,
+    "risk_coverage": 1.2,
+    "recover_coverage": 1.5,
+    "bad_samples": 2,
+    "good_samples": 3,
+    "render_budget_fraction": 0.85,
+    "preserve_profile": true,
+    "max_foreground_sessions": 1,
+    "measurement_source": "authorized APE client adapter; not native OTT backup",
+    "no_data": "no advice; never fabricate measurements",
+    "state_storage": "RAM only; discarded on expiry or restart",
+    "apply_to_ott_automatically": false,
+    "sample_fields": [
+      "session_id",
+      "profile_id",
+      "generation",
+      "seq",
+      "download_bytes",
+      "download_ms",
+      "source_bitrate_mbps",
+      "buffer_s",
+      "render_p95_ms",
+      "presented_fps"
+    ],
+    "session_id": "random per adapter instance; regenerate after expiration or server restart",
+    "render_budget_rule": "p95 render >= 0.85 * (1000 / presented_fps) => defer optional processing",
+    "throughput_rule": "Mbps = bytes * 8 / (duration_ms * 1000); min(EWMA fast, EWMA slow) - EWMA absolute deviation",
+    "runtime_apply_requires_adapter": true,
+    "first_frame_gate": "generation + attempt; commit once; discard stale callbacks",
+    "optional_measurements_nullable": [
+      "render_p95_ms",
+      "presented_fps"
+    ],
+    "unknown_render_budget": "defer optional postprocessing until measured",
+    "source_bitrate_measurement": "for HLS adapter: segment payload bytes / media duration; includes transport/audio overhead and is not a codec bitrate probe",
+    "adapter": "ape-ott-client.mjs opt-in passive Hls.js fragment / video frame observation; no native OTT support"
+  }
+}
