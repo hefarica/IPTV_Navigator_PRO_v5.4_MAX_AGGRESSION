@@ -1,0 +1,26 @@
+[Unit]
+Description=APE OTT Navigator native backup and advisory QoE bridge
+After=network.target
+
+[Service]
+Type=simple
+User=ape-ott-api
+Group=ape-ott-api
+StateDirectory=ape-ott-api
+StateDirectoryMode=0700
+EnvironmentFile=/etc/ape-ott-api.env
+WorkingDirectory=/opt/ape-ott-api
+ExecStart=/usr/bin/python3 /opt/ape-ott-api/server.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+MemoryMax=192M
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target
