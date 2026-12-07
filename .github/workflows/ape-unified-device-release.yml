@@ -1,0 +1,48 @@
+name: APE Unified 689 official private promotion
+on:
+  push:
+    branches: [feat/grain-x-production-20261207]
+    paths:
+      - 'tools/grain-release/**'
+      - '.github/workflows/ape-unified-device-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ape-unified-private-promotion
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate promotion and upstream main
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile tools/grain-release/promote-689.py
+          test "$(git ls-remote https://github.com/hefarica/APE-ARA-Crystal-UHD.git refs/heads/main | cut -f1)" = 436e712a27b6c72a9101f5a246b2bd5fe7e02bb2
+          echo 'Official source revision pinned; binary hashes are checked against private VPS staging during promotion.'
+  promote:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+      VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify private APK and ZIP and publish official pointer atomically
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST" && test -n "$VPS_USER" && test -n "$VPS_SSH_KEY" && test -n "$VPS_KNOWN_HOSTS"
+          install -d -m 0700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 0600 ~/.ssh/id_ed25519
+          opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519)
+          ssh "${opts[@]}" "$VPS_USER@$VPS_HOST" 'if [ "$(id -u)" = 0 ]; then python3 -; else sudo -n python3 -; fi' < tools/grain-release/promote-689.py
