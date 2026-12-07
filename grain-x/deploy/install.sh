@@ -69,7 +69,11 @@ import json,sys
 j=json.load(open(sys.argv[1])); assert j['ready'] and j['commit']==sys.argv[2] and j['profile_count']==12
 PY
 systemctl reload nginx
-curl -fsS --max-time 10 https://iptv-ape.duckdns.org/ape/ott/grain/health > "$backup/https-health.json"
+for i in $(seq 1 20); do
+  if curl -fsS --max-time 4 -H 'Cache-Control: no-cache' https://iptv-ape.duckdns.org/ape/ott/grain/health > "$backup/https-health.json" &&
+    python3 -c 'import json,sys; j=json.load(open(sys.argv[1])); assert j["ready"] and j["commit"]==sys.argv[2]' "$backup/https-health.json" "$expected"; then break; fi
+  sleep 1
+done
 python3 - "$backup/https-health.json" "$expected" <<'PY'
 import json,sys
 j=json.load(open(sys.argv[1])); assert j['ready'] and j['commit']==sys.argv[2] and j['profile_count']==12 and j['live_ott_filters_verified']==False
