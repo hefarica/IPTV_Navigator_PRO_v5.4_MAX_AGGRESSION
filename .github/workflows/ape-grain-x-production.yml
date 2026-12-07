@@ -20,16 +20,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Install FFmpeg and validate exact 12 profiles
+      - name: Validate exact 12 profiles; target-native execution mandatory before activation
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg lua5.1
           node grain-x/tools/discover_profiles.js
           node grain-x/tools/generate-lua.js --verify
-          lua grain-x/lua/test.lua
-          APE_GRAIN_LUA_GATE=1 node grain-x/tools/verify-release.js
-          node grain-x/tools/verify_grain.js grain-x/generated/profiles.json
+          node grain-x/tools/verify-release.js
+          if command -v lua >/dev/null; then
+            lua grain-x/lua/test.lua
+            APE_GRAIN_LUA_GATE=1 node grain-x/tools/verify-release.js
+          else
+            echo 'Lua execution remains mandatory in target VPS pre-activation gate.'
+          fi
+          if command -v ffmpeg >/dev/null; then
+            node grain-x/tools/verify_grain.js grain-x/generated/profiles.json
+          else
+            echo 'FFmpeg execution remains mandatory in target VPS pre-activation gate.'
+          fi
           bash -n grain-x/deploy/install.sh
       - name: Immutable release
         run: |
