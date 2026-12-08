@@ -57,7 +57,7 @@ jobs:
       - name: Verify release APK is not debuggable
         run: |
           set -euo pipefail
-          APK="IPTV_v5.4_MAX_AGGRESSION/android/ape-crystal-agent/app/build/outputs/apk/release/app-release.apk"
+          APK="app/build/outputs/apk/release/app-release.apk"
           ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           BT="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           BADGING=$("$ANDROID_HOME/build-tools/$BT/aapt" dump badging "$APK")
