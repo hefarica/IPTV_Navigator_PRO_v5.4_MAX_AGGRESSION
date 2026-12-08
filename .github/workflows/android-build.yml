@@ -51,9 +51,29 @@ jobs:
       - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Upload APK artifact
+      - name: Build release APK (no-debuggable, misma clave ARA, update in-place)
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify release APK is not debuggable
+        run: |
+          set -euo pipefail
+          APK="IPTV_v5.4_MAX_AGGRESSION/android/ape-crystal-agent/app/build/outputs/apk/release/app-release.apk"
+          ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BT="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          BADGING=$("$ANDROID_HOME/build-tools/$BT/aapt" dump badging "$APK")
+          echo "$BADGING" | grep -q "application-debuggable" && { echo "FAIL: la release es debuggable" >&2; exit 1; } || echo "OK: release no debuggable"
+          echo "$BADGING" | grep -E "^package" || true
+
+      - name: Upload debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ape-crystal-agent-debug-apk
           path: IPTV_v5.4_MAX_AGGRESSION/android/ape-crystal-agent/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ape-crystal-agent-release-apk
+          path: IPTV_v5.4_MAX_AGGRESSION/android/ape-crystal-agent/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
