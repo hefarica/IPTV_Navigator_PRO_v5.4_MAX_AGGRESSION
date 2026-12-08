@@ -380,6 +380,14 @@ class AgentService : Service() {
                                 if (!ottReciente) {
                                     Log.i(TAG, "audio activo pero OTT no reciente (age_s=$ageS) -> sin badge")
                                 } else {
+                                // [FIX OSD-DOBLE 2026-12-08] DEDUPE de montaje: si el
+                                // badge ya esta montado en este proceso, NO re-montar. El
+                                // re-montaje por zap era el que dejaba la ventana huerfana
+                                // con datos congelados bajo la ventana fresca (OSD doble).
+                                if (BadgeOverlay.mounted) {
+                                    Log.d(TAG, "badge ya montado: skip re-montaje (dedupe OSD-DOBLE)")
+                                    badgeShown = true
+                                } else {
                                 badgeShown = true
                                 try {
                                     if (entradaVps != null) {
@@ -420,6 +428,7 @@ class AgentService : Service() {
                                 } catch (t: Throwable) {
                                     Log.w(TAG, "badge OTT: ${t.message}")
                                 }
+                                } // fin else dedupe OSD-DOBLE
                                 }   // cierra el else de ottReciente
                             }
                         } else if (badgeShown) {

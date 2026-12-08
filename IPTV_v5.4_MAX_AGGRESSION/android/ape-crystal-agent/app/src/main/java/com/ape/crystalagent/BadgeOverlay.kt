@@ -12,6 +12,10 @@ import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.WindowManager
+import android.view.View
+import android.view.WindowManagerGlobal
+import android.graphics.Canvas
+import android.graphics.PorterDuff
 import android.widget.TextView
 
 /**
@@ -59,6 +63,9 @@ object BadgeOverlay {
     /** Cada cuanto se refresca el modo del display mientras el badge esta montado. */
     private const val REFRESCO_MS = 2_000L
 
+    /** Titulo de ventana unico: permite encontrar y retirar huerfanas por dumpsys. */
+    internal const val WINDOW_TITLE = "UpscaleBadge"
+
     private var badge: TextView? = null
     private var wm: WindowManager? = null
     private var ticker: Runnable? = null
@@ -98,6 +105,46 @@ object BadgeOverlay {
 
     // ── Montaje real (hilo principal) ──────────────────────────────────────────
 
+    /**
+     * [FIX OSD-DOBLE 2026-12-08] Retira TODAS las ventanas cuyo titulo sea [titulo],
+     * incluidas huerfanas que este objeto ya no referencia (proceso vivo, objeto
+     * recreado: el escenario del OSD doble medido en el Stick). Si el PROCESO murio,
+     * WMS destruye sus ventanas solas y no puede haber huerfana: el caso cubierto es
+     * el recreate del singleton dentro del mismo proceso.
+     * WindowManager no expone busqueda por titulo: el inventario viviente de ESTE
+     * proceso esta en WindowManagerGlobal.mViews (via reflejo, API oculta pero
+     * estable desde API 21). Devuelve true si quedo ninguna sin retirar.
+     */
+    private fun removePorTitulo(wmgr: WindowManager, titulo: String): Boolean {
+        return try {
+            val global = Class.forName("android.view.WindowManagerGlobal")
+            val getInstance = global.getDeclaredMethod("getInstance").apply { isAccessible = true }
+            val g = getInstance.invoke(null)
+            @Suppress("UNCHECKED_CAST")
+            val views = global.getDeclaredField("mViews").apply { isAccessible = true }
+                .get(g) as? java.util.ArrayList<android.view.View>
+            @Suppress("UNCHECKED_CAST")
+            val params = global.getDeclaredField("mParams").apply { isAccessible = true }
+                .get(g) as? android.util.ArrayMap<android.view.View, WindowManager.LayoutParams>
+            if (views == null || params == null) return true
+            val huerfanas = views.filter { params[it]?.getTitle()?.toString() == titulo }
+            var ok = true
+            for (v in huerfanas) {
+                try {
+                    wmgr.removeViewImmediate(v)
+                    android.util.Log.i(TAG, "huerfana retirada por titulo: $titulo")
+                } catch (e: Throwable) {
+                    ok = false
+                    android.util.Log.w(TAG, "removeViewImmediate($titulo) fallo: ${e.message}")
+                }
+            }
+            ok
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "removePorTitulo fallo: ${t.message}")
+            false
+        }
+    }
+
     private fun montar(ctx: Context) {
         try {
             val w = WindowManager.LayoutParams(
@@ -127,18 +174,45 @@ object BadgeOverlay {
 
             pintar(ctx, tv)
 
-            // Re-montaje seguro: se quita la vista anterior del WindowManager (si seguia
-            // enganchada) antes de volver a anadirla, para no acumular ventanas.
             val wmgr = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            try { wm?.removeView(tv) } catch (_: Throwable) { }
+
+            // [FIX OSD-DOBLE 2026-12-08] Re-montaje a prueba de procesos recreados.
+            //
+            // Defecto medido en el Stick (fotos 2026-12-08 9:12): al zapear, si el proceso
+            // del servicio se recreo, este objeto nace con badge=null y wm=null pero la
+            // ventana del ciclo anterior SIGUE montada en el WindowManager. El antiguo
+            // `wm?.removeView(tv)` no tenia la referencia vieja y el catch silencioso
+            // escondia el fallo: addView montaba una SEGUNDA ventana sobre la huerfana
+            // (datos viejos congelados + datos frescos = OSD doble).
+            //
+            // Orden de blindaje (los tres, siempre):
+            //   1) removeView de la referencia retenida (camino normal)
+            //   2) removeViewImmediate por TITULO de ventana (huerfanas de procesos muertos)
+            //   3) solo si la limpieza no lanzo, addView; si lanzo, abortar sin montar
+            var limpia = true
+            try { wm?.removeView(tv) } catch (t: Throwable) {
+                if (t !is IllegalArgumentException) { limpia = false
+                    android.util.Log.w(TAG, "removeView retenido fallo: ${t.message}") }
+            }
+            if (limpia) limpia = removePorTitulo(wmgr, WINDOW_TITLE)
+            if (!limpia) {
+                mounted = false
+                android.util.Log.w(TAG, "montaje abortado: ventana previa no se pudo retirar")
+                return
+            }
+
             wmgr.addView(tv, w)
 
             wm = wmgr
             badge = tv
             mounted = true
 
-            // El modo del display cambia al zapear. Se refresca cada 2 s mientras viva.
+            // [FIX OSD-DOBLE] DEDUPE de ticker: cancelar el anterior ANTES de crear el
+            // nuevo. El viejo codigo ya hacia removeCallbacks, pero si montar() corría
+            // dos veces con tickers de procesos distintos quedaban DOS loops pintando
+            // sobre ventanas distintas (fantasma con datos congelados). Aqui queda uno.
             ticker?.let { t -> main.removeCallbacks(t) }
+            ticker = null
             val t = object : Runnable {
                 override fun run() {
                     try { pintar(ctx, tv) } catch (_: Throwable) { }
