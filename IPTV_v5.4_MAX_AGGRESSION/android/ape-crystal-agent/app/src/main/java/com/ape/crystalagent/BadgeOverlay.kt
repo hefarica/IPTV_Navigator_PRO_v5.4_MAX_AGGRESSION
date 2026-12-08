@@ -12,8 +12,6 @@ import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
 import android.view.WindowManager
-import android.view.View
-import android.view.WindowManagerGlobal
 import android.graphics.Canvas
 import android.graphics.PorterDuff
 import android.widget.TextView
